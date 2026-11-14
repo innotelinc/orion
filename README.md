@@ -561,7 +561,7 @@ It is configured by one file, read by the unit:
 
 | Key in `/etc/orion/api.env` | Meaning |
 | --- | --- |
-| `ORION_OIDC_ISSUER` | the issuer exactly as the provider reports it — `https://auth.innotel.us/application/o/orion/` on the estate as deployed, `https://auth.cerulean.innotel.us/application/o/orion/` for the other brand. The estate serves both names off one authentik and each reports itself, so this cannot be guessed: it must equal the proxy's `OAUTH2_PROXY_OIDC_ISSUER_URL` |
+| `ORION_OIDC_ISSUER` | the issuer exactly as the provider reports it — `https://auth.innotel.us/application/o/orion/`, the estate's canonical identity host. `https://auth.cerulean.innotel.us/application/o/orion/` is the same authentik under its other name and reports *itself*, so the two are not interchangeable: this must equal the proxy's `OAUTH2_PROXY_OIDC_ISSUER_URL` |
 | `ORION_OIDC_CLIENT_ID`, `ORION_OIDC_CLIENT_SECRET` | the `Orion NAS` client |
 | `ORION_OIDC_REDIRECT_URL` | `https://orion.locker/auth/callback` — registered on the provider |
 | `ORION_ALLOWED_GROUPS` | comma-separated allow-list; empty lets in anyone the provider authenticates |

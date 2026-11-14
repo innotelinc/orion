@@ -207,13 +207,41 @@ if os.path.exists(OUT):
         match = re.match(r"^OAUTH2_PROXY_COOKIE_SECRET=(.+)$", line.strip())
         if match:
             existing_cookie = match.group(1)
-# The issuer is derived from the API this provider was created against, not typed here.
-# Authentik reports the host the request arrived on as the issuer, and this estate serves
-# two brands off the same instance — `auth.innotel.us` and `auth.cerulean.innotel.us` — so a
-# hardcoded brand in the compose file is a door that trusts a different issuer than the
-# tokens it is handed. That is exactly what happened: the file said one, the running proxy
-# used the other, and the only symptom is every login failing at the callback.
-ISSUER = API.rsplit("/api/v3", 1)[0] + f"/application/o/{APP_SLUG}/"
+# The issuer, named once and then ASKED of the provider rather than trusted.
+#
+# Authentik reports whichever hostname the request arrived on as the issuer, and this
+# estate serves two brands off the same instance — `auth.innotel.us` and
+# `auth.cerulean.innotel.us`. They are not aliases, so a value typed here (or hardcoded in
+# the compose file, which is where this used to live) can name a different issuer than the
+# one that signs the id_tokens: the login completes at the provider and the callback dies
+# with a generic 500, after the person has signed in correctly.
+#
+# So the default is the estate's canonical host and the value is verified against the
+# discovery document before it is written. A mismatch is a refusal, not a guess.
+
+def verified_issuer(issuer: str) -> str:
+    base = issuer.strip().rstrip("/") + "/"
+    url = f"{base}.well-known/openid-configuration"
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            document = json.loads(response.read().decode())
+    except Exception as error:  # noqa: BLE001 — a provider we cannot ask is not a value to guess
+        raise SystemExit(f"could not read {url}: {error}")
+    reported = document.get("issuer")
+    if reported != base:
+        raise SystemExit(
+            f"{url} reports issuer {reported!r}, not {base!r}.\n"
+            "  oauth2-proxy compares the id_token's `iss` to this value, so writing it "
+            "would make every login finish at the provider and fail at the callback "
+            "(HTTP 500, no message). Name the issuer the provider reports, or use the "
+            "canonical host auth.innotel.us (platform-stack docs/identity-hosts.md)."
+        )
+    return base
+
+
+ISSUER = verified_issuer(
+    os.environ.get("ORION_OIDC_ISSUER", f"https://auth.innotel.us/application/o/{APP_SLUG}/")
+)
 lines = [
     "# Written by provision-authentik.py — the Orion NAS OIDC client.",
     f"OAUTH2_PROXY_CLIENT_ID={provider['client_id']}",
@@ -226,5 +254,5 @@ lines = [
 with open(OUT, "w", encoding="utf-8") as handle:
     handle.write("\n".join(lines) + "\n")
 os.chmod(OUT, 0o600)
-print(f"wrote {OUT} with the client id, secret and a fresh cookie secret")
+print(f"wrote {OUT} with the client id, secret, cookie secret and the verified issuer")
 print(f"issuer: {ISSUER}")
