@@ -16,7 +16,15 @@ services:
       - "192.168.1.71:14016:4180"
     command:
       - --provider=oidc
-      - --oidc-issuer-url=https://auth.cerulean.innotel.us/application/o/orion/
+      # --oidc-issuer-url is deliberately NOT here. It is OAUTH2_PROXY_OIDC_ISSUER_URL in
+      # `orion-sso.env`, which `provision-authentik.py` writes from the same
+      # `AUTHENTIK_API_URL` it created the provider against. One fact, so a rebuild cannot
+      # trust a different issuer than the provider that minted the id_tokens — which is
+      # what a hardcoded brand host did: the estate serves two brands off one authentik
+      # (`auth.innotel.us` and `auth.cerulean.innotel.us`), each reporting ITSELF as the
+      # issuer, and the running door had drifted to the other one than this file named.
+      # A host whose env file predates this refuses to start without the value, which is
+      # the loud failure rather than a door that signs nobody in: re-run the script.
       - --oidc-groups-claim=groups
       - --scope=openid email profile groups
       - --email-domain=*

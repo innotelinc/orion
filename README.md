@@ -561,7 +561,7 @@ It is configured by one file, read by the unit:
 
 | Key in `/etc/orion/api.env` | Meaning |
 | --- | --- |
-| `ORION_OIDC_ISSUER` | `https://auth.cerulean.innotel.us/application/o/orion/` |
+| `ORION_OIDC_ISSUER` | the issuer exactly as the provider reports it — `https://auth.innotel.us/application/o/orion/` on the estate as deployed, `https://auth.cerulean.innotel.us/application/o/orion/` for the other brand. The estate serves both names off one authentik and each reports itself, so this cannot be guessed: it must equal the proxy's `OAUTH2_PROXY_OIDC_ISSUER_URL` |
 | `ORION_OIDC_CLIENT_ID`, `ORION_OIDC_CLIENT_SECRET` | the `Orion NAS` client |
 | `ORION_OIDC_REDIRECT_URL` | `https://orion.locker/auth/callback` — registered on the provider |
 | `ORION_ALLOWED_GROUPS` | comma-separated allow-list; empty lets in anyone the provider authenticates |
@@ -593,6 +593,41 @@ than something to rediscover:
 is not signed-in-blind. Sign-in was verified end to end on 2026-10-24 — the public
 hostname redirects to Authentik, the callback sets a session, and `/` and `/api/system`
 both return 200 — using the break-glass account rather than a temporary one.
+
+A fourth thing fails quietly, and it was reported as an Authentik error on 2026-11-14:
+**the issuer is a brand, and the brands are not interchangeable.** `auth.innotel.us` and
+`auth.cerulean.innotel.us` are one authentik answering two names, and each one reports
+the name it was asked on as its `issuer`:
+
+```bash
+curl -s https://auth.innotel.us/application/o/orion/.well-known/openid-configuration | jq -r .issuer
+# https://auth.innotel.us/application/o/orion/ — and .../auth.cerulean.../ reports itself
+```
+
+So the proxy's issuer and the id_tokens it is handed have to be for the same name, or
+every login completes at the provider and dies at the callback. This file used to pin the
+Cerulean brand while the running proxy used the other; the issuer now comes from
+`OAUTH2_PROXY_OIDC_ISSUER_URL` in `orion-sso.env`, written by `provision-authentik.py`
+from the API it created the provider against, so the two cannot drift again. Re-run that
+script on a host whose `orion-sso.env` predates it: `oauth2-proxy` refuses to start
+without the setting, which is the loud half of that failure.
+
+What was measured on 2026-11-14 while chasing it, from off the estate, in case the next
+reader needs to know what is already ruled out:
+
+| probe | answer | rules out |
+|---|---|---|
+| `nas.innotel.us/` followed | 302 → `auth.innotel.us/application/o/authorize/` → 302 → login flow **200** | a broken client id, an empty `grant_types`, a missing flow |
+| `/oauth2/start` | 302 to that authorize URL, `/ping` **200** | the proxy being down or unconfigured |
+| `/api/v3/core/{users,groups}/` on both brands | **403** with Authentik's own JSON | the API path, and a proxy answering 502 in its place |
+| `/oauth2/callback?code=bogus` | **500**, oauth2-proxy's page with a Request ID and no message | nothing on its own: a bogus code is supposed to fail there. It is where a real login would fail too, which is why the exchange is the half to watch |
+
+The reported text — *"Response returned an error code"* — is Authentik's own, shown when
+an `/api/v3/` call under a form returns non-2xx. Every probe above says the API answers
+properly, so it was an object-level refusal on a signed-in action, and it cannot be
+reproduced from outside: it needs the `authentik-server` log at the moment of the submit
+(`docker logs authentik-server | tail -50` beside the edge) or the Request ID from the
+oauth2-proxy page after a real sign-in.
 
 ### Who can administer what
 

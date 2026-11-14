@@ -207,14 +207,24 @@ if os.path.exists(OUT):
         match = re.match(r"^OAUTH2_PROXY_COOKIE_SECRET=(.+)$", line.strip())
         if match:
             existing_cookie = match.group(1)
+# The issuer is derived from the API this provider was created against, not typed here.
+# Authentik reports the host the request arrived on as the issuer, and this estate serves
+# two brands off the same instance — `auth.innotel.us` and `auth.cerulean.innotel.us` — so a
+# hardcoded brand in the compose file is a door that trusts a different issuer than the
+# tokens it is handed. That is exactly what happened: the file said one, the running proxy
+# used the other, and the only symptom is every login failing at the callback.
+ISSUER = API.rsplit("/api/v3", 1)[0] + f"/application/o/{APP_SLUG}/"
 lines = [
     "# Written by provision-authentik.py — the Orion NAS OIDC client.",
     f"OAUTH2_PROXY_CLIENT_ID={provider['client_id']}",
     f"OAUTH2_PROXY_CLIENT_SECRET={provider['client_secret']}",
     f"OAUTH2_PROXY_COOKIE_SECRET={existing_cookie or secrets.token_urlsafe(32)[:32]}",
+    # What `--oidc-issuer-url` used to be in the compose file, and what oauth2-proxy now
+    # reads from this environment instead (see deploy/sso/docker-compose.yml).
+    f"OAUTH2_PROXY_OIDC_ISSUER_URL={ISSUER}",
 ]
 with open(OUT, "w", encoding="utf-8") as handle:
     handle.write("\n".join(lines) + "\n")
 os.chmod(OUT, 0o600)
 print(f"wrote {OUT} with the client id, secret and a fresh cookie secret")
-print(f"issuer: {API.rsplit('/api/v3', 1)[0]}/application/o/{APP_SLUG}/")
+print(f"issuer: {ISSUER}")
