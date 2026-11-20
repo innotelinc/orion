@@ -1977,6 +1977,14 @@ def samba_share_label(name: str) -> str:
     return (cleaned or "Space")[:60]
 
 
+# SMB1 is what the estate's printer speaks: an HP LaserJet 200 color MFP M276nw
+# at 192.168.1.192, whose Scan-to-Network-Folder path is \\\\192.168.1.89\\Scans.
+# Raised to SMB2 it fails at negotiation, which looks like a printer fault and
+# leaves no trace in this file. The floor is therefore a stated fact, and the
+# anonymous-access settings below still keep SMB1 from being an open door.
+SMB_MIN_PROTOCOL = "NT1"
+
+
 def render_smb_conf(spaces: list[dict]) -> str:
     lines = [
         "# Managed by Orion. Rewritten whenever a space is added or removed,",
@@ -1993,7 +2001,7 @@ def render_smb_conf(spaces: list[dict]) -> str:
         "   map to guest = never",
         "   restrict anonymous = 2",
         "   usershare allow guests = no",
-        "   server min protocol = SMB2",
+        f"   server min protocol = {SMB_MIN_PROTOCOL}",
         "   load printers = no",
         "   printing = bsd",
         "   printcap name = /dev/null",
@@ -2025,17 +2033,30 @@ def render_smb_conf(spaces: list[dict]) -> str:
             label = f"{label} ({slug})"
         used.add(label.lower())
         shared = bool(space.get("shared"))
+        # A read-only space is one a machine feeds and people only read: the
+        # writers are named here so regenerating the file cannot quietly hand
+        # write access back to everyone who may mount it.
+        read_only = bool(space.get("read_only"))
+        writers = [
+            str(writer).strip()
+            for writer in (space.get("writers") or [])
+            if str(writer).strip()
+        ]
+        if read_only and not writers:
+            writers = [slug]
         lines += [
             f"[{label}]",
             f"   comment = {label} ({'every account' if shared else 'private space'})",
             f"   path = {users_root() / slug}",
             "   browseable = yes",
-            "   read only = no",
+            f"   read only = {'yes' if read_only else 'no'}",
             # A household folder admits the whole group and keeps what anyone
             # writes in that group, so the first person in does not become the
             # only one who can edit it.
             f"   valid users = {'@' + SMB_GROUP if shared else slug}",
         ]
+        if read_only:
+            lines.append(f"   write list = {' '.join(writers)}")
         if shared:
             lines += [
                 f"   force group = {SMB_GROUP}",

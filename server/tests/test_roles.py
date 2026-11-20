@@ -887,6 +887,42 @@ class SharedSpaceTestCase(unittest.TestCase):
         # The other person's share is untouched.
         self.assertIn("valid users = ada", self._section("Ada Lovelace"))
 
+    def test_a_read_only_share_names_the_one_account_that_may_write(self):
+        spaces = self.api.load_spaces()
+        for space in spaces:
+            space["smb"] = True
+            space["shared"] = True
+            space["read_only"] = True
+            space["writers"] = ["scans"]
+        self.api.save_spaces(spaces)
+        section = self._section("Household")
+        self.assertIn("read only = yes", section)
+        # The readers still mount it; only the named account writes.
+        self.assertIn("valid users = @orion-nas", section)
+        self.assertIn("write list = scans", section)
+
+    def test_a_read_only_share_with_no_named_writer_still_has_one(self):
+        spaces = self.api.load_spaces()
+        for space in spaces:
+            if space["slug"] == "household":
+                space["smb"] = True
+                space["read_only"] = True
+                space.pop("writers", None)
+        self.api.save_spaces(spaces)
+        section = self._section("Household")
+        self.assertIn("read only = yes", section)
+        self.assertIn("write list = household", section)
+
+    def test_a_writable_share_carries_no_write_list(self):
+        self.api.set_space_shared("household", True, self.admin)
+        self.assertNotIn("write list", self._section("Household"))
+
+    def test_the_protocol_floor_is_low_enough_for_the_printer(self):
+        # The M276nw scans over SMB1 only; SMB2 here is a silent scan failure.
+        conf = self.api.render_smb_conf(self.api.load_spaces())
+        self.assertIn("server min protocol = NT1", conf)
+        self.assertNotIn("server min protocol = SMB2", conf)
+
     def test_the_folder_joins_the_group_so_it_can_be_written(self):
         commands = []
         self.api.samba_installed = lambda: True
