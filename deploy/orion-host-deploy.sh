@@ -83,7 +83,10 @@ if ! incus exec "$CT" -- systemctl is-active --quiet orion-api; then
 fi
 
 rc=0
-incus exec "$CT" -- "$DEPLOY" "$@" || rc=$?
+# The restart is deliberately deferred: the container cannot stop its own API,
+# and a restart attempted there rolls the deploy back on a 503 from the stale
+# process. The wrapper restarts it below, where the signal is allowed.
+incus exec "$CT" -- env ORION_DEFER_RESTART=1 "$DEPLOY" "$@" || rc=$?
 
 if api_ok; then
   log "API is serving the deployed build"

@@ -135,7 +135,17 @@ printf '{"version": "%s", "build": "%s", "builtAt": "%s"}\n' \
   "$VERSION" "$SHORT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$VERSION_FILE"
 
 systemctl daemon-reload
-systemctl restart orion-api
+# This container cannot signal the API's own process: systemd's cgroup kill and
+# even a direct pkill answer EPERM, so `systemctl restart` leaves the old
+# process holding :8099 and the new one dies with EADDRINUSE. When the deploy
+# runs through the host wrapper (deploy/orion-host-deploy.sh), leave the restart
+# to it: the wrapper kills the leftover from outside the container and starts
+# the unit, then verifies the API serves the build installed here.
+if [ "${ORION_DEFER_RESTART:-0}" = "1" ]; then
+  echo "ORION_DEFER_RESTART=1: leaving the API restart to the host wrapper"
+else
+  systemctl restart orion-api
+fi
 [ "${NEEDS_NGINX_RELOAD:-0}" = "1" ] && reload_nginx
 
 # This container cannot signal its own nginx master (`kill: EPERM`, even as
