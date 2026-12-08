@@ -111,17 +111,20 @@ install -m 0644 "$STAGE/deploy/orion-api.service" "$UNIT"
 # file in sites-enabled is loaded, so a second copy of the vhost is a duplicate
 # default server. Install, test the real file, and put the old one back if the
 # test fails — nothing is serving it until the reload below.
+VHOST_PREV=""
 if ! cmp -s "$STAGE/deploy/nas.innotel.us.conf" "$VHOST"; then
-  KEEP=$(mktemp)
-  cp "$VHOST" "$KEEP"
+  # Kept until the health check has passed: a vhost that installs cleanly can
+  # still be unreachable from the edge (a stale allowlist does exactly that),
+  # and the previous file is the only copy that is known to have worked.
+  VHOST_PREV=$(mktemp)
+  cp "$VHOST" "$VHOST_PREV"
   install -m 0644 "$STAGE/deploy/nas.innotel.us.conf" "$VHOST"
   if ! nginx -t >/dev/null 2>&1; then
     echo "the new vhost does not pass nginx -t; keeping the old one" >&2
-    install -m 0644 "$KEEP" "$VHOST"
-    rm -f "$KEEP"
+    install -m 0644 "$VHOST_PREV" "$VHOST"
+    rm -f "$VHOST_PREV"
     exit 3
   fi
-  rm -f "$KEEP"
   NEEDS_NGINX_RELOAD=1
 fi
 
@@ -147,8 +150,16 @@ for _ in $(seq 1 15); do
   # /api/health, not /api/system: every /api/ call but the health one needs a
   # session now that the public desktop is anonymous, so a probe without one
   # would answer 401 on a perfectly healthy machine and roll the deploy back.
+  #
+  # The public hop is checked too. 127.0.0.1 always answers here, whatever the
+  # vhost's access rules say, so a deploy that installs a stale allowlist looks
+  # perfectly healthy from inside and 403s every visitor (2026-12-08). Ask the
+  # edge itself, with the real SNI, and the request crosses the same hop a
+  # browser does — including the allowlist this deploy just installed.
   if curl -fsS -m 5 http://127.0.0.1:8099/api/health >/dev/null &&
-     curl -fsS -m 5 http://127.0.0.1/health >/dev/null; then
+     curl -fsS -m 5 http://127.0.0.1/health >/dev/null &&
+     curl -fsS -m 8 --resolve "orion.locker:443:${EDGE_IP:-192.168.1.54}" \
+       https://orion.locker/health >/dev/null; then
     healthy=1
     break
   fi
@@ -156,6 +167,11 @@ done
 
 if [ "$healthy" != "1" ]; then
   echo "health check failed after installing $SHORT; restoring the previous site" >&2
+  if [ -n "$VHOST_PREV" ]; then
+    echo "the vhost this deploy installed is not reachable from the edge; putting the previous one back" >&2
+    install -m 0644 "$VHOST_PREV" "$VHOST"
+    systemctl reload nginx || true
+  fi
   if [ -d "$SITE.prev" ]; then
     rm -rf "$SITE.failed"
     mv "$SITE" "$SITE.failed"
@@ -164,6 +180,8 @@ if [ "$healthy" != "1" ]; then
   systemctl restart orion-api || true
   exit 4
 fi
+
+[ -n "$VHOST_PREV" ] && rm -f "$VHOST_PREV"
 
 # Keep the last two builds' worth of staging, drop the rest.
 find "$WORK" -maxdepth 1 -name 'stage.*' -mtime +1 -exec rm -rf {} + 2>/dev/null || true
