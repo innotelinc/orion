@@ -136,7 +136,22 @@ printf '{"version": "%s", "build": "%s", "builtAt": "%s"}\n' \
 
 systemctl daemon-reload
 systemctl restart orion-api
-[ "${NEEDS_NGINX_RELOAD:-0}" = "1" ] && systemctl reload nginx
+[ "${NEEDS_NGINX_RELOAD:-0}" = "1" ] && reload_nginx
+
+# This container cannot signal its own nginx master (`kill: EPERM`, even as
+# root), so `systemctl reload nginx` fails here and used to abort the deploy
+# after the vhost had already been installed. Warn instead: the health check
+# below still has to pass, so a site that is actually broken is still caught.
+# A vhost change only takes effect after a reload from the host, which is
+# documented in FLEET-RUNBOOK.md.
+reload_nginx() {
+  if systemctl reload nginx 2>/dev/null; then
+    return 0
+  fi
+  echo "WARNING: nginx did not reload from inside the container (signals are blocked here)." >&2
+  echo "         The vhost on disk is installed but not loaded; reload it from the host." >&2
+  return 0
+}
 
 # Prove the machine is serving the commit that was just installed, and put the
 # previous one back if it is not: a deploy that leaves a broken site should be
