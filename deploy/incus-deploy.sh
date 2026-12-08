@@ -141,6 +141,10 @@ systemctl restart orion-api
 # Prove the machine is serving the commit that was just installed, and put the
 # previous one back if it is not: a deploy that leaves a broken site should be
 # the thing that fails, not the user's next page load.
+# ORION_SKIP_EDGE_CHECK=1 skips the public-hop probe below. Use it only when
+# the edge is deliberately down (a planned NPM outage): the local checks still
+# have to pass, so a genuinely broken build still rolls back. Without it, an
+# unreachable edge fails every deploy, by design.
 healthy=0
 # This container has ~640MiB and a build leaves it swapping, so the API can
 # take longer than five seconds to bind. That is a slow start, not a broken
@@ -158,8 +162,9 @@ for _ in $(seq 1 15); do
   # browser does — including the allowlist this deploy just installed.
   if curl -fsS -m 5 http://127.0.0.1:8099/api/health >/dev/null &&
      curl -fsS -m 5 http://127.0.0.1/health >/dev/null &&
-     curl -fsS -m 8 --resolve "orion.locker:443:${EDGE_IP:-192.168.1.54}" \
-       https://orion.locker/health >/dev/null; then
+     { [ "${ORION_SKIP_EDGE_CHECK:-0}" = "1" ] ||
+       curl -fsS -m 8 --resolve "orion.locker:443:${EDGE_IP:-192.168.1.54}" \
+         https://orion.locker/health >/dev/null; }; then
     healthy=1
     break
   fi
