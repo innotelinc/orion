@@ -11,6 +11,7 @@ import {
 import { DEFAULT_SETTINGS } from '../data/system'
 import { joinPath } from '../data/files'
 import { api, ApiError, type StatePayload } from '../lib/api'
+import { onePoolPerFilesystem } from '../lib/pools'
 import { usePersistentState } from '../hooks/usePersistentState'
 import type {
   AppEntry,
@@ -135,6 +136,18 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value as Record<string, unknown>
 }
 
+// Every view sums `storage.pools`; if an older API hands back the same
+// filesystem twice, the desktop must not show twice the disk.
+function withOnePoolPerFilesystem(payload: StatePayload): StatePayload {
+  return {
+    ...payload,
+    storage: {
+      ...payload.storage,
+      pools: onePoolPerFilesystem(payload.storage.pools),
+    },
+  }
+}
+
 function reviveSettings(value: unknown): Settings {
   const record = asRecord(value)
   if (!record) return DEFAULT_SETTINGS
@@ -228,7 +241,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const loadState = useCallback(async () => {
     if (lockedRef.current) return
-    const payload = await api.state()
+    const payload = withOnePoolPerFilesystem(await api.state())
     if (!mounted.current) return
     setState(payload)
     setError(null)
@@ -239,7 +252,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const [nextSystem, nextState] = await Promise.all([api.system(), api.state()])
       if (!mounted.current) return
       setSystem(nextSystem)
-      setState(nextState)
+      setState(withOnePoolPerFilesystem(nextState))
       setError(null)
     } catch (failure) {
       if (!mounted.current) return
