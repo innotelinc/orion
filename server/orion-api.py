@@ -2089,9 +2089,14 @@ def apply_smb_conf() -> None:
         f"cat > {SMB_CONF}\n"
         "systemctl enable --now smbd.service >/dev/null 2>&1 || true\n"
         "smbcontrol smbd reload-config >/dev/null 2>&1 || systemctl restart smbd.service\n"
-        # nmbd is what answers NetBIOS name queries for \\\\ORION-NAS on Windows.
+        # nmbd is what answers the NetBIOS name query behind \\\\ORION-NAS on
+        # Windows. Never restart it from here: the stop half of a restart
+        # cannot run inside this container, so every restart left another nmbd
+        # on :137 (five by 2026-12-14) and the daemons fought over the name —
+        # Windows then could not open \\\\ORION-NAS while SMB over its address
+        # still worked. Reload in place; start only when none is running.
         "systemctl enable --now nmbd.service >/dev/null 2>&1 || true\n"
-        "systemctl try-restart nmbd.service >/dev/null 2>&1 || true\n",
+        "smbcontrol nmbd reload-config >/dev/null 2>&1 || true\n",
         stdin_text=content,
         timeout=120,
     )
@@ -2638,16 +2643,31 @@ def render_wsdd_unit() -> str:
 
 
 def apply_wsd() -> None:
-    """Write and start the wsdd unit Orion manages."""
+    """Write and start the wsdd unit Orion manages.
+
+    Restarting it on every API start is how a second wsdd outlived its unit:
+    this container cannot signal across its user namespace, so the old daemon
+    kept announcing beside the new one. Replace the unit only when its content
+    actually changed, and otherwise leave a running daemon alone.
+    """
     if not which("wsdd"):
         return
     unit = render_wsdd_unit()
     run_root(
         "set -e\n"
-        f"cat > {WSDD_UNIT}\n"
-        "systemctl daemon-reload\n"
+        "tmp=$(mktemp)\n"
+        "cat > \"$tmp\"\n"
+        f"if [ -f {WSDD_UNIT} ] && cmp -s \"$tmp\" {WSDD_UNIT}; then\n"
+        "  rm -f \"$tmp\"\n"
+        "else\n"
+        f"  mv \"$tmp\" {WSDD_UNIT}\n"
+        "  systemctl daemon-reload\n"
+        "  systemctl is-active --quiet wsdd.service && "
+        "systemctl restart wsdd.service || true\n"
+        "fi\n"
         "systemctl enable wsdd.service >/dev/null 2>&1 || true\n"
-        "systemctl restart wsdd.service\n",
+        "systemctl is-active --quiet wsdd.service || "
+        "systemctl start wsdd.service >/dev/null 2>&1 || true\n",
         stdin_text=unit,
         timeout=120,
     )
