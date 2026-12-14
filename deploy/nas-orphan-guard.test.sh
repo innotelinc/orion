@@ -44,14 +44,19 @@ sleep 1
 echo "== duplicate created =="
 "$INCUS" exec "$CT" -- bash -c "systemctl is-active $UNIT; systemctl show -p MainPID --value $UNIT; cat /sys/fs/cgroup/system.slice/$UNIT.service/cgroup.procs | tr '\n' ' '; echo"
 
+# NOTIFY=0: the duplicate this test creates must not page the estate channel.
 echo "== report mode =="
-ACTIVE_UNITS="$UNIT" "$GUARD" --report; echo "report rc=$?"
+NOTIFY=0 ACTIVE_UNITS="$UNIT" "$GUARD" --report; echo "report rc=$?"
 
 echo "== repair mode =="
-ACTIVE_UNITS="$UNIT" "$GUARD"; echo "repair rc=$?"
+NOTIFY=0 ACTIVE_UNITS="$UNIT" "$GUARD"; echo "repair rc=$?"
 
 echo "== after =="
 "$INCUS" exec "$CT" -- bash -c "systemctl is-active $UNIT; systemctl show -p MainPID --value $UNIT; cat /sys/fs/cgroup/system.slice/$UNIT.service/cgroup.procs | tr '\n' ' '; echo"
 
 echo "== second repair is a no-op =="
-ACTIVE_UNITS="$UNIT" "$GUARD"; echo "noop rc=$?"
+NOTIFY=0 ACTIVE_UNITS="$UNIT" "$GUARD"; echo "noop rc=$?"
+
+echo "== alerting without credentials is silent, not fatal =="
+NOTIFY_ENV=/nonexistent NOTIFY=1 \
+  ACTIVE_UNITS="$UNIT" "$GUARD" --report; echo "no-credential rc=$?"

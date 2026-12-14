@@ -1,0 +1,11 @@
+[Unit]
+Description=Reap unit processes a systemd re-exec left behind in the nas instance
+Documentation=file:/usr/local/sbin/nas-orphan-guard.sh
+After=incus.service
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The script publishes duplicates to the estate ntfy itself; OnFailure= is not
+# used here, so a run that repaired something is still reported once.
+ExecStart=/usr/local/sbin/nas-orphan-guard.sh

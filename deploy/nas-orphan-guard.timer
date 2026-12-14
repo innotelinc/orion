@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the nas orphan guard every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=15s
+Unit=nas-orphan-guard.service
+
+[Install]
+WantedBy=timers.target

@@ -43,6 +43,15 @@
 #   nas-orphan-guard.sh --report   report only, change nothing
 #   INSTANCE=nas nas-orphan-guard.sh
 #   ACTIVE_UNITS="nmbd smbd" nas-orphan-guard.sh
+#   NOTIFY=0 nas-orphan-guard.sh   no ntfy message
+#
+# A duplicate that turns up in a served unit is also published to the estate's
+# ntfy, the channel `estate-notify@` uses. Being active is no reason to stay
+# quiet: the stray is exactly what stops the next restart from binding the
+# socket, and nobody reads the journal of a passing timer. The message is sent
+# at most once every 30 minutes for the same finding, so an unresolved duplicate
+# does not page every run. NOTIFY=0 (used by the test harness) silences it, and
+# a missing env file only logs — an alert must never fail the repair.
 #
 # Exit: 0 nothing wrong or everything repaired, 1 something is still wrong.
 set -uo pipefail
@@ -51,16 +60,63 @@ INSTANCE=${INSTANCE:-nas}
 INCUS=${INCUS:-/usr/bin/incus}
 # Daemons that keep a socket open and must never run twice in the instance.
 ACTIVE_UNITS=${ACTIVE_UNITS:-nmbd smbd wsdd avahi-daemon}
+# Floor: the estate's ntfy credentials, as estate-notify.sh reads them.
+NOTIFY=${NOTIFY:-1}
+NOTIFY_ENV=${NOTIFY_ENV:-/etc/innotel/ntfy.env}
+NOTIFY_STATE=${NOTIFY_STATE:-/run/nas-orphan-guard.notified}
+ALERTS=""
 REPORT_ONLY=0
 for arg in "$@"; do
   case "$arg" in
     --report) REPORT_ONLY=1 ;;
-    -h|--help) sed -n '2,52p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,/^set -uo pipefail$/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
 
 LOG() { echo "nas-orphan-guard: $*"; }
+
+# Tell a person, not just the journal. Failing to send is logged and never
+# changes the guard's exit status: the repair already happened or did not.
+notify() { # <title> <body>
+  local code now hash last_hash last_epoch stamp
+  [ "$NOTIFY" = 1 ] || return 0
+  [ -r "$NOTIFY_ENV" ] || { LOG "no alert sent: $NOTIFY_ENV is not readable"; return 0; }
+  command -v curl >/dev/null 2>&1 || { LOG "no alert sent: curl is missing"; return 0; }
+  command -v sha256sum >/dev/null 2>&1 || { LOG "no alert sent: sha256sum is missing"; return 0; }
+
+  hash=$(printf '%s\n%s\n' "$1" "$2" | sha256sum | cut -c1-16)
+  stamp=$NOTIFY_STATE
+  now=$(date +%s)
+  last_epoch=0 last_hash=""
+  [ -r "$stamp" ] && { read -r last_epoch last_hash _ <"$stamp" 2>/dev/null || true; }
+  case "$last_epoch" in ''|*[!0-9]*) last_epoch=0 ;; esac
+  if [ "$hash" = "$last_hash" ] && [ $((now - last_epoch)) -lt 1800 ]; then
+    LOG "alert suppressed: the same finding was sent $((now - last_epoch))s ago"
+    return 0
+  fi
+
+  # The password reaches curl through a config file on stdin, so it never shows
+  # in `ps` and never lands on a command line a shell would log.
+  code=$(
+    # shellcheck disable=SC1090
+    . "$NOTIFY_ENV"
+    printf 'user = "%s:%s"\n' "${NTFY_USER:-}" "${NTFY_PASSWORD:-}" |
+      curl -sS --max-time 20 -K - -o /dev/null -w '%{http_code}' \
+        -H "Title: $1" -H "Priority: high" -H "Tags: orion,nas" \
+        -H "Content-Type: text/plain" \
+        --data-binary "$2" "${NTFY_URL:-http://192.168.1.71:2586}/${NTFY_TOPIC:-}" 2>/dev/null
+  )
+  case "${code:-000}" in
+    200)
+      printf '%s %s\n' "$now" "$hash" >"$stamp" 2>/dev/null || true
+      LOG "alerted: $1" ;;
+    000|'') LOG "alert not sent: ${NTFY_URL:-ntfy} gave no answer" ;;
+    401|403) LOG "alert not sent: ${NTFY_URL:-ntfy} refused the credential (HTTP $code) — check $NOTIFY_ENV" ;;
+    *) LOG "alert not sent: ${NTFY_URL:-ntfy} answered HTTP $code" ;;
+  esac
+  return 0
+}
 
 instance_running() {
   [ "$("$INCUS" list "$INSTANCE" --format csv -c s 2>/dev/null)" = "RUNNING" ]
@@ -193,8 +249,10 @@ reap_active_duplicates() { # <unit> <map> <init-host-pid>
 
   if [ "$REPORT_ONLY" -eq 1 ]; then
     LOG "$unit: active on main PID $main, but process(es)$strays predate it — would be reaped"
+    ALERTS="${ALERTS:+$ALERTS$'\n'}$unit: active on main PID $main with process(es)$strays older than it (report only, nothing changed)"
     return 1
   fi
+  ALERTS="${ALERTS:+$ALERTS$'\n'}$unit: active on main PID $main, reaped process(es)$strays"
   for pid in $strays; do
     host=$(host_of "$map" "$pid")
     LOG "$unit: active on main PID $main — reaping re-parented PID $pid (host PID $host)"
@@ -226,4 +284,18 @@ for unit in $ACTIVE_UNITS; do
   [ -n "$init" ] || { LOG "no host PID for $INSTANCE init — skipping active-unit sweep"; rc=1; break; }
   reap_active_duplicates "$unit" "$map" "$init" || rc=1
 done
+
+# One message per run, and only for something a person acted on or must act on.
+if [ "$rc" -ne 0 ]; then
+  ALERTS="${ALERTS:+$ALERTS$'\n'}the run finished with an unresolved problem (exit $rc) — journalctl -u nas-orphan-guard"
+fi
+if [ -n "$ALERTS" ]; then
+  subject="nas: duplicate daemon(s) reaped in $INSTANCE"
+  if [ "$REPORT_ONLY" -eq 1 ]; then
+    subject="nas: duplicate daemon(s) found in $INSTANCE (report only, nothing changed)"
+  elif [ "$rc" -ne 0 ]; then
+    subject="nas: orphan guard needs attention on $INSTANCE"
+  fi
+  notify "$subject" "$ALERTS"
+fi
 exit "$rc"
