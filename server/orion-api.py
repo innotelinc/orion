@@ -2597,7 +2597,15 @@ def apply_discovery() -> None:
         f"mkdir -p {AVAHI_SERVICE.parent}\n"
         f"cat > {AVAHI_SERVICE}\n"
         "systemctl enable avahi-daemon.service >/dev/null 2>&1 || true\n"
-        "systemctl restart avahi-daemon.service >/dev/null 2>&1 || avahi-daemon --reload >/dev/null 2>&1 || true\n",
+        # A restart cannot complete inside an unprivileged container — the stop
+        # signal crosses a user namespace — so the unit fails while the daemon
+        # that holds the D-Bus name keeps answering. Reload is the verb for a
+        # daemon already running; start is only for when nothing is.
+        "if pgrep -x avahi-daemon >/dev/null 2>&1; then\n"
+        "  avahi-daemon --reload >/dev/null 2>&1 || true\n"
+        "else\n"
+        "  systemctl start avahi-daemon.service >/dev/null 2>&1 || true\n"
+        "fi\n",
         stdin_text=service,
         timeout=120,
     )
