@@ -885,9 +885,15 @@ def storage_facts() -> dict:
                 if separator > 0 and len(fields) > separator + 2:
                     source = fields[separator + 2]
                 break
-        if mount in seen:
+        # Dedupe by filesystem, not by mount path: / and ORION_ROOT are often
+        # the same device (LVM root), and counting both doubles the total.
+        try:
+            device = os.stat(mount).st_dev
+        except OSError:
             continue
-        seen.add(mount)
+        if device in seen:
+            continue
+        seen.add(device)
         pools.append(
             {
                 "id": f"pool-{len(pools)}",
