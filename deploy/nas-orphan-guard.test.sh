@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-off: prove the widened nas-orphan-guard reaps a duplicate that systemd
-# left behind in a still-active unit. Runs on the incus host with a throwaway
-# unit, then removes it. Safe to re-run.
+# left behind in a still-active unit, and that its alerting never fails a run.
+# Runs on the incus host with a throwaway unit, then removes it. Safe to re-run.
 set -uo pipefail
 exec </dev/null          # every `incus exec` below must not eat the caller's stdin
 INCUS=${INCUS:-incus}
@@ -44,9 +44,17 @@ sleep 1
 echo "== duplicate created =="
 "$INCUS" exec "$CT" -- bash -c "systemctl is-active $UNIT; systemctl show -p MainPID --value $UNIT; cat /sys/fs/cgroup/system.slice/$UNIT.service/cgroup.procs | tr '\n' ' '; echo"
 
-# NOTIFY=0: the duplicate this test creates must not page the estate channel.
+# NOTIFY=0 everywhere a duplicate exists: the throwaway unit must not page the
+# estate channel.
 echo "== report mode =="
 NOTIFY=0 ACTIVE_UNITS="$UNIT" "$GUARD" --report; echo "report rc=$?"
+
+# The alert is best-effort: with no credentials it logs and leaves the verdict
+# alone. This runs while the duplicate still exists, so the notify path is
+# actually entered.
+echo "== report mode with no ntfy credentials =="
+NOTIFY=1 NOTIFY_ENV=/nonexistent ACTIVE_UNITS="$UNIT" "$GUARD" --report
+echo "no-credential rc=$?"
 
 echo "== repair mode =="
 NOTIFY=0 ACTIVE_UNITS="$UNIT" "$GUARD"; echo "repair rc=$?"
@@ -56,7 +64,3 @@ echo "== after =="
 
 echo "== second repair is a no-op =="
 NOTIFY=0 ACTIVE_UNITS="$UNIT" "$GUARD"; echo "noop rc=$?"
-
-echo "== alerting without credentials is silent, not fatal =="
-NOTIFY_ENV=/nonexistent NOTIFY=1 \
-  ACTIVE_UNITS="$UNIT" "$GUARD" --report; echo "no-credential rc=$?"
