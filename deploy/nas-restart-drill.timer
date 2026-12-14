@@ -1,0 +1,14 @@
+[Unit]
+Description=Run the NAS restart drill on Sunday morning
+
+[Timer]
+# 05:15 on Sunday: after the 04:30 fleet drill has restarted the edge, so the two
+# never take the estate down at the same moment.
+OnCalendar=Sun 05:15
+RandomizedDelaySec=300
+AccuracySec=1min
+# A host that was off at 05:15 still runs the drill when it comes back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,15 @@
+[Unit]
+Description=Restart the nas container and prove the shares and the guard come back
+After=incus.service network-online.target
+Wants=network-online.target
+
+# A drill that cannot bring the container back is an outage, not a test result,
+# so it pages through the same ntfy channel as every other failed unit. A
+# successful drill says nothing: the weekly fleet drill already reports health.
+OnFailure=estate-notify@%n
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nas-restart-drill.sh
+TimeoutStartSec=600
+Nice=10

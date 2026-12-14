@@ -32,6 +32,9 @@ HOST_FILES="
   deploy/nas-orphan-guard.sh:/usr/local/sbin/nas-orphan-guard.sh:0755
   deploy/nas-orphan-guard.service:/etc/systemd/system/nas-orphan-guard.service:0644
   deploy/nas-orphan-guard.timer:/etc/systemd/system/nas-orphan-guard.timer:0644
+  deploy/nas-restart-drill.sh:/usr/local/sbin/nas-restart-drill.sh:0755
+  deploy/nas-restart-drill.service:/etc/systemd/system/nas-restart-drill.service:0644
+  deploy/nas-restart-drill.timer:/etc/systemd/system/nas-restart-drill.timer:0644
   deploy/orion-host-deploy.sh:/usr/local/sbin/orion-deploy:0755
 "
 
@@ -154,6 +157,8 @@ install_host_files() {
   # enabled timer is a no-op, and --now starts it if it was never started.
   systemctl enable --now nas-orphan-guard.timer >/dev/null 2>&1 ||
     log "could not enable nas-orphan-guard.timer"
+  systemctl enable --now nas-restart-drill.timer >/dev/null 2>&1 ||
+    log "could not enable nas-restart-drill.timer"
   return 0
 }
 
