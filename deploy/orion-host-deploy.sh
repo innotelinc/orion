@@ -54,12 +54,32 @@ api_build() {
     sed -n 's/.*"build": *"\([^"]*\)".*/\1/p'
 }
 
+# The API serves `build` from /opt/orion/version.json, and the deploy writes
+# that file before anything is restarted — so a matching build is not proof the
+# new code is running. On 2026-12-14 this wrapper reported "API is serving the
+# deployed build" while a process started the previous day still answered on
+# :8099 with its old code. A process is current only if it started after the
+# file it executes was written.
+api_is_current() {
+  local pid age etimes
+  pid=$(incus exec "$CT" -- systemctl show orion-api -p MainPID --value 2>/dev/null |
+    tr -d '[:space:]')
+  case "$pid" in ''|0) return 1 ;; esac
+  age=$(incus exec "$CT" -- sh -c 'echo $(( $(date +%s) - $(stat -c %Y /opt/orion/orion-api.py) ))' 2>/dev/null |
+    tr -d '[:space:]')
+  etimes=$(incus exec "$CT" -- ps -o etimes= -p "$pid" 2>/dev/null | tr -d '[:space:]')
+  case "$age" in ''|*[!0-9]*) return 1 ;; esac
+  case "$etimes" in ''|*[!0-9]*) return 1 ;; esac
+  # Two seconds of slack for a start that races the install of the file.
+  [ "$etimes" -le $((age + 2)) ]
+}
+
 api_ok() {
   local want got
   want=$(incus exec "$CT" -- cat /opt/orion/version.json 2>/dev/null |
     sed -n 's/.*"build": *"\([^"]*\)".*/\1/p')
   got=$(api_build)
-  [ -n "$want" ] && [ "$want" = "$got" ]
+  [ -n "$want" ] && [ "$want" = "$got" ] && api_is_current
 }
 
 # Replace a stale process and wait for the unit to come back on the new build.
@@ -93,7 +113,7 @@ if api_ok; then
   exit "$rc"
 fi
 
-log "API is not serving the build in /opt/orion/version.json; replacing it from the host"
+log "API is not serving the build in /opt/orion/version.json from a current process; replacing it from the host"
 if restart_api; then
   log "API now serves the deployed build"
   exit "$rc"
